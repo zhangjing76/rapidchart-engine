@@ -247,128 +247,10 @@ impl ChartEngine {
     }
 
     fn add_indicator_from_config(&mut self, config: IndicatorConfig) -> Result<u32, JsValue> {
-        let kind_name = config.kind.to_uppercase();
-        let kind = kind_name.parse::<IndicatorKind>().map_err(|_| {
-            JsValue::from_str(&format!("unsupported indicator kind: {}", kind_name))
-        })?;
-        if !is_valid_kind(&kind_name) {
-            return Err(JsValue::from_str(&format!(
-                "unsupported indicator kind: {}",
-                kind_name
-            )));
-        }
-        let macd = if kind.uses_macd_params() {
-            Some(MacdParams {
-                fast: config
-                    .fast
-                    .unwrap_or(if kind == IndicatorKind::CHAIKIN_OSCILLATOR {
-                        3
-                    } else if kind == IndicatorKind::MA_CROSS {
-                        10
-                    } else if kind == IndicatorKind::VOLUME_OSCILLATOR {
-                        12
-                    } else if kind == IndicatorKind::KLINGER_VOLUME {
-                        34
-                    } else {
-                        12
-                    }),
-                slow: config
-                    .slow
-                    .unwrap_or(if kind == IndicatorKind::CHAIKIN_OSCILLATOR {
-                        10
-                    } else if kind == IndicatorKind::MA_CROSS {
-                        20
-                    } else if kind == IndicatorKind::VOLUME_OSCILLATOR {
-                        26
-                    } else if kind == IndicatorKind::KLINGER_VOLUME {
-                        55
-                    } else {
-                        26
-                    }),
-                signal: config
-                    .signal
-                    .unwrap_or(if kind == IndicatorKind::KLINGER_VOLUME {
-                        13
-                    } else {
-                        9
-                    }),
-            })
-        } else {
-            None
-        };
-        // Studies whose period setting was added later keep working when a config omits it.
-        let period = config.period.unwrap_or(match kind {
-            IndicatorKind::BOP
-            | IndicatorKind::MEDIAN_PRICE
-            | IndicatorKind::TYPICAL_PRICE
-            | IndicatorKind::WEIGHTED_CLOSE => 14,
-            IndicatorKind::NEGATIVE_VOLUME_INDEX | IndicatorKind::POSITIVE_VOLUME_INDEX => 255,
-            _ => 0,
-        });
-        let stoch_period = config.stoch_period.unwrap_or(period);
-        // Settings added later keep their defaults for older configs: Chaikin Volatility's rate of
-        // change (2), STARC's MA period (5) and the Rainbow Oscillator's HHV/LLV lookback (10).
-        let smooth = config.smooth.unwrap_or(match kind {
-            IndicatorKind::CHAIKIN_VOLATILITY => 2,
-            IndicatorKind::STARC => 5,
-            IndicatorKind::RAINBOW_OSCILLATOR => 10,
-            _ => 3,
-        });
-        let signal = config
-            .signal
-            .unwrap_or(if kind == IndicatorKind::KST { 9 } else { 3 });
-        let tenkan_period = config.tenkan_period.unwrap_or(9);
-        let kijun_period = config.kijun_period.unwrap_or(26);
-        let senkou_b_period = config.senkou_b_period.unwrap_or(52);
-        // Settings added later keep their defaults for older configs: High Low Bands' shift (5%)
-        // the Market Facilitation Index's scale factor (10^6) and the Prime Number Oscillator's
-        // tolerance (5%), the Swing Index's limit move (0.5) and the Trade Volume Index's minimum
-        // tick (0.5).
-        let multiplier = config.multiplier.unwrap_or(match kind {
-            IndicatorKind::HIGH_LOW_BANDS => 5.0,
-            IndicatorKind::MARKET_FACILITATION => 6.0,
-            IndicatorKind::PRIME_NUMBER_OSCILLATOR => 5.0,
-            IndicatorKind::SWING_INDEX => 0.5,
-            IndicatorKind::TRADE_VOLUME_INDEX => 0.5,
-            _ => 2.0,
-        });
-        let psar_step = config.psar_step.unwrap_or(0.02);
-        let psar_max_step = config.psar_max_step.unwrap_or(0.2);
-        let anchor = config.anchor.unwrap_or(0);
-        validate_indicator(
-            kind,
-            period,
-            stoch_period,
-            smooth,
-            signal,
-            tenkan_period,
-            kijun_period,
-            senkou_b_period,
-            macd,
-            multiplier,
-            psar_step,
-            psar_max_step,
-        )?;
-
-        let id = self.next_indicator_id;
+        let indicator = build_indicator(config, self.next_indicator_id)
+            .map_err(|message| JsValue::from_str(&message))?;
         self.next_indicator_id += 1;
-        let indicator = Indicator {
-            id,
-            kind,
-            period,
-            stoch_period,
-            smooth,
-            signal,
-            tenkan_period,
-            kijun_period,
-            senkou_b_period,
-            macd,
-            multiplier,
-            psar_step,
-            psar_max_step,
-            anchor,
-            outputs: IndicatorArena::default(),
-        };
+        let id = indicator.id;
         self.indicators.push(indicator);
         Ok(id)
     }
@@ -582,4 +464,137 @@ impl ChartEngine {
             .find(|indicator| indicator.id == id)
             .map(|indicator| &indicator.values)
     }
+}
+
+/// Checks an indicator config without adding it. Returns the first problem as an error, using the
+/// same messages as adding the indicator would.
+#[wasm_bindgen]
+pub fn validate_indicator_config(config: JsValue) -> Result<(), JsValue> {
+    let config: IndicatorConfig = serde_wasm_bindgen::from_value(config)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    build_indicator(config, 0)
+        .map(|_| ())
+        .map_err(|message| JsValue::from_str(&message))
+}
+
+/// Resolves a config to an indicator, filling in defaults and checking its settings. Errors are
+/// plain messages so the checks can be tested without a JS host.
+fn build_indicator(config: IndicatorConfig, id: u32) -> Result<Indicator, String> {
+    let kind_name = config.kind.to_uppercase();
+    let kind = kind_name
+        .parse::<IndicatorKind>()
+        .map_err(|_| format!("unsupported indicator kind: {}", kind_name))?;
+    if !is_valid_kind(&kind_name) {
+        return Err(format!("unsupported indicator kind: {}", kind_name));
+    }
+    let macd = if kind.uses_macd_params() {
+        Some(MacdParams {
+            fast: config
+                .fast
+                .unwrap_or(if kind == IndicatorKind::CHAIKIN_OSCILLATOR {
+                    3
+                } else if kind == IndicatorKind::MA_CROSS {
+                    10
+                } else if kind == IndicatorKind::VOLUME_OSCILLATOR {
+                    12
+                } else if kind == IndicatorKind::KLINGER_VOLUME {
+                    34
+                } else {
+                    12
+                }),
+            slow: config
+                .slow
+                .unwrap_or(if kind == IndicatorKind::CHAIKIN_OSCILLATOR {
+                    10
+                } else if kind == IndicatorKind::MA_CROSS {
+                    20
+                } else if kind == IndicatorKind::VOLUME_OSCILLATOR {
+                    26
+                } else if kind == IndicatorKind::KLINGER_VOLUME {
+                    55
+                } else {
+                    26
+                }),
+            signal: config
+                .signal
+                .unwrap_or(if kind == IndicatorKind::KLINGER_VOLUME {
+                    13
+                } else {
+                    9
+                }),
+        })
+    } else {
+        None
+    };
+    // Studies whose period setting was added later keep working when a config omits it.
+    let period = config.period.unwrap_or(match kind {
+        IndicatorKind::BOP
+        | IndicatorKind::MEDIAN_PRICE
+        | IndicatorKind::TYPICAL_PRICE
+        | IndicatorKind::WEIGHTED_CLOSE => 14,
+        IndicatorKind::NEGATIVE_VOLUME_INDEX | IndicatorKind::POSITIVE_VOLUME_INDEX => 255,
+        _ => 0,
+    });
+    let stoch_period = config.stoch_period.unwrap_or(period);
+    // Settings added later keep their defaults for older configs: Chaikin Volatility's rate of
+    // change (2), STARC's MA period (5) and the Rainbow Oscillator's HHV/LLV lookback (10).
+    let smooth = config.smooth.unwrap_or(match kind {
+        IndicatorKind::CHAIKIN_VOLATILITY => 2,
+        IndicatorKind::STARC => 5,
+        IndicatorKind::RAINBOW_OSCILLATOR => 10,
+        _ => 3,
+    });
+    let signal = config
+        .signal
+        .unwrap_or(if kind == IndicatorKind::KST { 9 } else { 3 });
+    let tenkan_period = config.tenkan_period.unwrap_or(9);
+    let kijun_period = config.kijun_period.unwrap_or(26);
+    let senkou_b_period = config.senkou_b_period.unwrap_or(52);
+    // Settings added later keep their defaults for older configs: High Low Bands' shift (5%)
+    // the Market Facilitation Index's scale factor (10^6) and the Prime Number Oscillator's
+    // tolerance (5%), the Swing Index's limit move (0.5) and the Trade Volume Index's minimum
+    // tick (0.5).
+    let multiplier = config.multiplier.unwrap_or(match kind {
+        IndicatorKind::HIGH_LOW_BANDS => 5.0,
+        IndicatorKind::MARKET_FACILITATION => 6.0,
+        IndicatorKind::PRIME_NUMBER_OSCILLATOR => 5.0,
+        IndicatorKind::SWING_INDEX => 0.5,
+        IndicatorKind::TRADE_VOLUME_INDEX => 0.5,
+        _ => 2.0,
+    });
+    let psar_step = config.psar_step.unwrap_or(0.02);
+    let psar_max_step = config.psar_max_step.unwrap_or(0.2);
+    let anchor = config.anchor.unwrap_or(0);
+    validate_indicator(
+        kind,
+        period,
+        stoch_period,
+        smooth,
+        signal,
+        tenkan_period,
+        kijun_period,
+        senkou_b_period,
+        macd,
+        multiplier,
+        psar_step,
+        psar_max_step,
+    )?;
+
+    Ok(Indicator {
+        id,
+        kind,
+        period,
+        stoch_period,
+        smooth,
+        signal,
+        tenkan_period,
+        kijun_period,
+        senkou_b_period,
+        macd,
+        multiplier,
+        psar_step,
+        psar_max_step,
+        anchor,
+        outputs: IndicatorArena::default(),
+    })
 }

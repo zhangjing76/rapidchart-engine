@@ -1628,11 +1628,11 @@ pub(crate) fn validate_indicator(
     multiplier: f64,
     psar_step: f64,
     psar_max_step: f64,
-) -> Result<(), wasm_bindgen::JsValue> {
+) -> Result<(), String> {
     if kind.uses_macd_params() {
         let macd = macd.expect("MACD params are built before validation");
         if macd.fast == 0 || macd.slow <= macd.fast || macd.signal == 0 {
-            return Err(wasm_bindgen::JsValue::from_str(
+            return Err(String::from(
                 "fast/slow params must satisfy fast > 0, slow > fast, signal > 0",
             ));
         }
@@ -1643,7 +1643,7 @@ pub(crate) fn validate_indicator(
             || kijun_period < tenkan_period
             || senkou_b_period < kijun_period)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "ICHIMOKU params must satisfy tenkan > 0, kijun >= tenkan, senkou_b >= kijun",
         ));
     } else if kind == IndicatorKind::PARABOLIC_SAR
@@ -1653,17 +1653,13 @@ pub(crate) fn validate_indicator(
             || psar_max_step <= 0.0
             || psar_max_step < psar_step)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "PARABOLIC_SAR params must satisfy step > 0 and max_step >= step",
         ));
     } else if kind.needs_period() && period == 0 {
-        return Err(wasm_bindgen::JsValue::from_str(
-            "period must be greater than zero",
-        ));
+        return Err(String::from("period must be greater than zero"));
     } else if matches!(kind, IndicatorKind::STOCH_RSI | IndicatorKind::TSI) && stoch_period == 0 {
-        return Err(wasm_bindgen::JsValue::from_str(
-            "stoch_period must be greater than zero",
-        ));
+        return Err(String::from("stoch_period must be greater than zero"));
     } else if matches!(
         kind,
         IndicatorKind::STOCHASTIC
@@ -1672,21 +1668,17 @@ pub(crate) fn validate_indicator(
             | IndicatorKind::STARC
     ) && smooth == 0
     {
-        return Err(wasm_bindgen::JsValue::from_str(
-            "smooth must be greater than zero",
-        ));
+        return Err(String::from("smooth must be greater than zero"));
     } else if matches!(
         kind,
         IndicatorKind::STOCHASTIC | IndicatorKind::STOCH_RSI | IndicatorKind::KST
     ) && signal == 0
     {
-        return Err(wasm_bindgen::JsValue::from_str(
-            "signal must be greater than zero",
-        ));
+        return Err(String::from("signal must be greater than zero"));
     } else if kind == IndicatorKind::ULTIMATE_OSCILLATOR
         && (stoch_period < period || smooth < stoch_period)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "ULTIMATE_OSCILLATOR params must satisfy short <= medium <= long",
         ));
     } else if matches!(
@@ -1700,31 +1692,29 @@ pub(crate) fn validate_indicator(
             | IndicatorKind::HIGH_LOW_BANDS
     ) && (!multiplier.is_finite() || multiplier <= 0.0)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
-            "multiplier must be greater than zero",
-        ));
+        return Err(String::from("multiplier must be greater than zero"));
     } else if kind == IndicatorKind::TRADE_VOLUME_INDEX
         && !(multiplier.is_finite() && multiplier >= 0.0)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "TRADE_VOLUME_INDEX minimum tick must be zero or more",
         ));
     } else if kind == IndicatorKind::SWING_INDEX && !(multiplier.is_finite() && multiplier > 0.0) {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "SWING_INDEX limit move must be greater than zero",
         ));
     } else if kind == IndicatorKind::RAINBOW_OSCILLATOR && smooth == 0 {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "RAINBOW_OSCILLATOR lookback must be greater than zero",
         ));
     } else if kind == IndicatorKind::PRICE_MOMENTUM_OSCILLATOR && (period < 2 || smooth < 2) {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "PRICE_MOMENTUM_OSCILLATOR periods must be at least 2",
         ));
     } else if kind == IndicatorKind::PRIME_NUMBER_OSCILLATOR
         && (!multiplier.is_finite() || multiplier < 0.0)
     {
-        return Err(wasm_bindgen::JsValue::from_str(
+        return Err(String::from(
             "PRIME_NUMBER_OSCILLATOR tolerance must be zero or more",
         ));
     }

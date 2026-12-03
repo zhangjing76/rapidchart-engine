@@ -1,5 +1,6 @@
 import initWasm, {
   ChartEngine as WasmChartEngine,
+  validate_indicator_config as validateWasmIndicatorConfig,
   type InitInput,
   type InitOutput,
 } from "../pkg/rapidchart_engine";
@@ -261,6 +262,19 @@ export async function initEngine(
 export function getWasmMemory(): WebAssembly.Memory {
   if (!wasmMemory) throw new Error("Engine not initialized. Call initEngine() first.");
   return wasmMemory;
+}
+
+/**
+ * Checks an indicator config without adding it. Returns the first problem as a message, or null
+ * when the engine would accept the config. Call after initEngine().
+ */
+export function validateIndicatorConfig(config: IndicatorConfig): string | null {
+  try {
+    validateWasmIndicatorConfig(config);
+    return null;
+  } catch (error) {
+    return typeof error === "string" ? error : String(error);
+  }
 }
 
 export class RapidChartEngine {

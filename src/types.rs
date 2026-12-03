@@ -255,7 +255,7 @@ pub(crate) struct MacdParams {
     pub signal: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct IndicatorConfig {
     pub kind: String,
     pub period: Option<usize>,

@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::descriptors::{IndicatorDescriptor, ParamDescriptor};
     use crate::*;
 
     fn assert_series_eq(left: &[f64], right: &[f64]) {
@@ -1165,5 +1166,125 @@ mod tests {
         assert_eq!(store.len(), 3);
         assert_eq!(store.close[1], 3.0);
         assert_eq!(store.close[2], 4.0);
+    }
+
+    /// A config holding exactly the settings a descriptor lists, at the given values.
+    fn config_from_params(
+        study: &IndicatorDescriptor,
+        value_of: impl Fn(&ParamDescriptor) -> f64,
+    ) -> IndicatorConfig {
+        let mut config = IndicatorConfig {
+            kind: study.kind.to_string(),
+            ..Default::default()
+        };
+        for param in &study.params {
+            let value = value_of(param);
+            let whole = value as usize;
+            match param.name {
+                "period" => config.period = Some(whole),
+                "stoch_period" => config.stoch_period = Some(whole),
+                "smooth" => config.smooth = Some(whole),
+                "fast" => config.fast = Some(whole),
+                "slow" => config.slow = Some(whole),
+                "signal" => config.signal = Some(whole),
+                "multiplier" => config.multiplier = Some(value),
+                "tenkan_period" => config.tenkan_period = Some(whole),
+                "kijun_period" => config.kijun_period = Some(whole),
+                "senkou_b_period" => config.senkou_b_period = Some(whole),
+                "psar_step" => config.psar_step = Some(value),
+                "psar_max_step" => config.psar_max_step = Some(value),
+                "anchor" => config.anchor = Some(whole),
+                other => panic!("{} lists an unknown setting {}", study.kind, other),
+            }
+        }
+        config
+    }
+
+    #[test]
+    fn every_studys_default_settings_are_valid() {
+        for study in indicator_descriptors() {
+            let config = config_from_params(&study, |param| param.default);
+            if let Err(message) = build_indicator(config, 1) {
+                panic!("{} defaults are rejected: {}", study.kind, message);
+            }
+        }
+    }
+
+    #[test]
+    fn every_studys_minimum_settings_are_valid() {
+        // The settings dialog offers each setting's minimum, so none may be rejected.
+        for study in indicator_descriptors() {
+            let config = config_from_params(&study, |param| param.min);
+            if let Err(message) = build_indicator(config, 1) {
+                panic!("{} minimums are rejected: {}", study.kind, message);
+            }
+        }
+    }
+    #[test]
+    fn invalid_settings_give_a_readable_message() {
+        let check = |config: IndicatorConfig, expected: &str| {
+            let message = build_indicator(config, 1)
+                .err()
+                .expect("config should be rejected");
+            assert_eq!(message, expected);
+        };
+        check(
+            IndicatorConfig {
+                kind: "SMA".into(),
+                period: Some(0),
+                ..Default::default()
+            },
+            "period must be greater than zero",
+        );
+        check(
+            IndicatorConfig {
+                kind: "BB".into(),
+                period: Some(20),
+                multiplier: Some(0.0),
+                ..Default::default()
+            },
+            "multiplier must be greater than zero",
+        );
+        check(
+            IndicatorConfig {
+                kind: "MACD".into(),
+                fast: Some(26),
+                slow: Some(12),
+                ..Default::default()
+            },
+            "fast/slow params must satisfy fast > 0, slow > fast, signal > 0",
+        );
+        check(
+            IndicatorConfig {
+                kind: "ULTIMATE_OSCILLATOR".into(),
+                period: Some(14),
+                stoch_period: Some(7),
+                smooth: Some(28),
+                ..Default::default()
+            },
+            "ULTIMATE_OSCILLATOR params must satisfy short <= medium <= long",
+        );
+        check(
+            IndicatorConfig {
+                kind: "NOT_A_STUDY".into(),
+                ..Default::default()
+            },
+            "unsupported indicator kind: NOT_A_STUDY",
+        );
+    }
+
+    #[test]
+    fn building_an_indicator_uses_the_given_id_and_settings() {
+        let indicator = build_indicator(
+            IndicatorConfig {
+                kind: "rsi".into(),
+                period: Some(9),
+                ..Default::default()
+            },
+            42,
+        )
+        .expect("RSI(9) is valid");
+        assert_eq!(indicator.id, 42);
+        assert_eq!(indicator.period, 9);
     }
 }

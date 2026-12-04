@@ -281,7 +281,8 @@ export class RapidChartEngine {
   readonly #engine: WasmChartEngine;
   #configs = new Map<number, IndicatorConfig | FormulaIndicatorConfig>();
   #lastBarTime: number | undefined;
-  #seriesSpacing = 60;
+  /** Smallest gap between bars, in seconds, once the data has two distinct times. */
+  #seriesSpacing: number | undefined;
 
   constructor() {
     this.#engine = new WasmChartEngine();
@@ -297,7 +298,7 @@ export class RapidChartEngine {
       columns.volume,
     );
     this.#lastBarTime = columns.time.at(-1);
-    this.#seriesSpacing = seriesSpacingSeconds(columns.time);
+    this.#seriesSpacing = knownSpacing(columns.time);
   }
 
   /**
@@ -327,7 +328,7 @@ export class RapidChartEngine {
 
     this.#engine.finalize_candle_buffer();
     this.#lastBarTime = columns.time.at(-1);
-    this.#seriesSpacing = seriesSpacingSeconds(columns.time);
+    this.#seriesSpacing = knownSpacing(columns.time);
   }
 
   upsertBarFast(bar: Bar): void {
@@ -422,11 +423,7 @@ export class RapidChartEngine {
     const config = this.#configs.get(id);
     return outputs.map((output) => ({
       output: output.output,
-      time: shiftedOutputTime(
-        latestTime,
-        this.#seriesSpacing,
-        indicatorOutputShift(config, output.output),
-      ),
+      time: this.latestOutputTime(latestTime, indicatorOutputShift(config, output.output)),
       value: output.value,
     }));
   }
@@ -434,11 +431,17 @@ export class RapidChartEngine {
   latestIndicatorTime(id: number, output: string): number | undefined {
     const latestTime = this.#lastBarTime;
     if (latestTime === undefined) return undefined;
-    return shiftedOutputTime(
+    return this.latestOutputTime(
       latestTime,
-      this.#seriesSpacing,
       indicatorOutputShift(this.#configs.get(id), output),
     );
+  }
+
+  /** Time at which the latest value of an output shifted by `shift` bars is drawn. */
+  private latestOutputTime(latestTime: number, shift: number): number {
+    if (shift === 0) return latestTime;
+    const { time } = this.#engine.candle_columns_fast() as CandleColumns;
+    return shiftedBarTime(time, time.length - 1, shift, this.#seriesSpacing ?? DEFAULT_SPACING_SECONDS);
   }
 
   /**
@@ -459,27 +462,52 @@ export class RapidChartEngine {
     const previousTime = this.#lastBarTime;
     this.#lastBarTime = time;
     if (previousTime === undefined) return;
-    const spacing = time - previousTime;
-    if (spacing > 0) this.#seriesSpacing = spacing;
+    const gap = time - previousTime;
+    // Keep the smallest gap seen, so a session break never widens the bar spacing.
+    if (gap > 0) this.#seriesSpacing = Math.min(this.#seriesSpacing ?? gap, gap);
   }
 }
 
+/** Bar spacing assumed when the data has fewer than two distinct times. */
+const DEFAULT_SPACING_SECONDS = 60;
+
+/** Smallest positive gap between consecutive times (the bar spacing, ignoring session breaks), or undefined when there is none. */
+function smallestGap(count: number, timeAt: (index: number) => number) {
+  let spacing = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < count; index += 1) {
+    const value = timeAt(index) - timeAt(index - 1);
+    if (value > 0 && value < spacing) spacing = value;
+  }
+  return Number.isFinite(spacing) ? spacing : undefined;
+}
+
+const knownSpacing = (times: Uint32Array) => smallestGap(times.length, (index) => times[index]!);
+
+/** Bar spacing in seconds: the smallest gap between bars, or 60 when there are fewer than two. */
 export function seriesSpacingSeconds(times: Uint32Array) {
-  let spacing = 60;
-  for (let index = 1; index < times.length; index += 1) {
-    const value = times[index]! - times[index - 1]!;
-    if (value > 0) spacing = Math.min(spacing, value);
-  }
-  return spacing;
+  return knownSpacing(times) ?? DEFAULT_SPACING_SECONDS;
 }
 
+/** As seriesSpacingSeconds, for bar objects. */
 export function seriesSpacingFromBars(bars: Bar[]) {
-  let spacing = 60;
-  for (let index = 1; index < bars.length; index += 1) {
-    const value = bars[index]!.time - bars[index - 1]!.time;
-    if (value > 0) spacing = Math.min(spacing, value);
-  }
-  return spacing;
+  return smallestGap(bars.length, (index) => bars[index]!.time) ?? DEFAULT_SPACING_SECONDS;
+}
+
+/**
+ * Time of bar `index + shift`. Inside the data this is that bar's real time, so a shift across
+ * a session break lands on the right bar. Past either end it steps on by `spacing` per bar.
+ */
+export function shiftedBarTime(
+  times: ArrayLike<number>,
+  index: number,
+  shift: number,
+  spacing: number,
+) {
+  const target = index + shift;
+  const last = times.length - 1;
+  if (target < 0) return times[0]! + target * spacing;
+  if (target > last) return times[last]! + (target - last) * spacing;
+  return times[target]!;
 }
 
 /** Bars each Alligator line is drawn ahead of its source bar (src/indicators/alligator.rs). */
